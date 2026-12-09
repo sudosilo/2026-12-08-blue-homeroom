@@ -1,0 +1,52 @@
+# Homeroom Frigate config v1
+# One camera block per room. The camera name must match the camera substitution in that room's box.
+# Replace xxxx with the camera board IP shown on its LOOP page or in Home Assistant.
+
+mqtt:
+  enabled: true
+  host: core-mosquitto
+  user: "{FRIGATE_MQTT_USER}"
+  password: "{FRIGATE_MQTT_PASSWORD}"
+
+detectors:
+  cpu1:
+    type: cpu
+    num_threads: 2
+
+objects:
+  track:
+    - person
+    - dog
+    - cat
+    - car
+
+motion:
+  threshold: 30
+  contour_area: 10
+
+record:
+  enabled: true
+  retain:
+    days: 3
+    mode: motion
+
+snapshots:
+  enabled: true
+  retain:
+    default: 7
+
+cameras:
+  room_one:
+    ffmpeg:
+      input_args: -avoid_negative_ts make_zero -fflags +genpts+discardcorrupt -use_wallclock_as_timestamps 1 -f mjpeg
+      inputs:
+        - path: http://xxxx:8080/
+          roles:
+            - detect
+            - record
+      output_args:
+        record: -f segment -segment_time 10 -segment_format mp4 -reset_timestamps 1 -strftime 1 -c:v libx264 -preset veryfast -an
+    detect:
+      width: 1024
+      height: 768
+      fps: 5

@@ -1,0 +1,14 @@
+# Homeroom Home Assistant package v1
+# Counts every Homeroom box and camera that is online, so each box can show the others in the loop.
+
+template:
+  - sensor:
+      - name: Homeroom Devices Online
+        unique_id: homeroom_devices_online
+        unit_of_measurement: devices
+        state_class: measurement
+        state: >
+          {{ states.binary_sensor
+             | selectattr('entity_id', 'search', '_homeroom_status$')
+             | selectattr('state', 'eq', 'on')
+             | list | count }}

@@ -1,0 +1,318 @@
+# Homeroom room box firmware v1
+# Board: Waveshare ESP32-C6-LCD-1.47
+# Wiring: pushbutton GPIO18 to GND, LD2410C OUT to GPIO2, LD2410C VCC to 5V, LD2410C GND to GND
+
+substitutions:
+  room: "Unassigned"
+  camera: "xxxx"
+  fw_version: "homeroom-roombox-v1"
+
+esphome:
+  name: homeroom-box
+  friendly_name: Homeroom Box
+  name_add_mac_suffix: true
+  project:
+    name: sudosilo.homeroom-roombox
+    version: "1"
+  on_boot:
+    priority: 600
+    then:
+      - light.turn_on:
+          id: backlight
+          brightness: 100%
+
+esp32:
+  board: esp32-c6-devkitc-1
+  variant: esp32c6
+  flash_size: 4MB
+  framework:
+    type: esp-idf
+
+logger:
+
+api:
+  encryption:
+    key: !secret homeroom_api_key
+
+ota:
+  - platform: esphome
+    encryption:
+      key: !secret homeroom_api_key
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Homeroom Box Setup"
+
+captive_portal:
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: true
+
+bluetooth_proxy:
+  active: true
+
+spi:
+  clk_pin: GPIO7
+  mosi_pin: GPIO6
+
+output:
+  - platform: ledc
+    pin: GPIO22
+    id: backlight_out
+
+light:
+  - platform: monochromatic
+    output: backlight_out
+    id: backlight
+    name: Screen Backlight
+    restore_mode: ALWAYS_ON
+  - platform: esp32_rmt_led_strip
+    id: status_led
+    name: Status LED
+    pin:
+      number: GPIO8
+      ignore_strapping_warning: true
+    num_leds: 1
+    chipset: ws2812
+    channel_colors: RGB
+    restore_mode: ALWAYS_OFF
+
+color:
+  - id: c_blue
+    hex: "0057FF"
+  - id: c_ink
+    hex: "1C2333"
+  - id: c_soft
+    hex: "6B7A99"
+  - id: c_paper
+    hex: "FFFFFF"
+  - id: c_sky
+    hex: "E6EEFF"
+
+font:
+  - file: "gfonts://Roboto@700"
+    id: f_title
+    size: 22
+  - file: "gfonts://Roboto"
+    id: f_label
+    size: 14
+  - file: "gfonts://Roboto@500"
+    id: f_value
+    size: 20
+  - file: "gfonts://Roboto@700"
+    id: f_big
+    size: 48
+
+globals:
+  - id: page_index
+    type: int
+    initial_value: "0"
+
+binary_sensor:
+  - platform: status
+    name: Homeroom Status
+    id: online
+  - platform: gpio
+    id: motion
+    name: Motion
+    device_class: motion
+    pin:
+      number: GPIO2
+      mode:
+        input: true
+        pulldown: true
+    on_press:
+      - light.turn_on:
+          id: status_led
+          brightness: 40%
+          red: 0%
+          green: 35%
+          blue: 100%
+    on_release:
+      - light.turn_off: status_led
+  - platform: gpio
+    id: page_button
+    name: Page Button
+    internal: true
+    pin:
+      number: GPIO18
+      inverted: true
+      mode:
+        input: true
+        pullup: true
+    filters:
+      - delayed_on: 20ms
+      - delayed_off: 20ms
+    on_click:
+      - min_length: 20ms
+        max_length: 800ms
+        then:
+          - lambda: 'id(page_index) = (id(page_index) + 1) % 4;'
+          - display.page.show_next: screen
+          - component.update: screen
+      - min_length: 1000ms
+        max_length: 5000ms
+        then:
+          - light.toggle: backlight
+  - platform: gpio
+    id: boot_button
+    internal: true
+    pin:
+      number: GPIO9
+      inverted: true
+      ignore_strapping_warning: true
+      mode:
+        input: true
+        pullup: true
+    on_click:
+      - min_length: 20ms
+        max_length: 800ms
+        then:
+          - lambda: 'id(page_index) = (id(page_index) + 1) % 4;'
+          - display.page.show_next: screen
+          - component.update: screen
+
+sensor:
+  - platform: wifi_signal
+    id: rssi
+    name: WiFi Signal
+    update_interval: 30s
+  - platform: uptime
+    id: up
+    name: Uptime
+    update_interval: 30s
+  - platform: homeassistant
+    id: loop_total
+    entity_id: sensor.homeroom_devices_online
+  - platform: homeassistant
+    id: cam_person
+    entity_id: sensor.${camera}_person_count
+  - platform: homeassistant
+    id: cam_all
+    entity_id: sensor.${camera}_all_count
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      id: ip
+      name: IP Address
+    mac_address:
+      id: mac
+      name: MAC Address
+    ssid:
+      id: ssid
+  - platform: homeassistant
+    id: cam_last
+    entity_id: sensor.${camera}_last_object
+
+display:
+  - platform: mipi_spi
+    model: WAVESHARE-ESP32-C6-LCD-1.47
+    id: screen
+    rotation: 0
+    update_interval: 1s
+    pages:
+      - id: page_status
+        lambda: |-
+          const int W = it.get_width();
+          it.fill(id(c_paper));
+          it.filled_rectangle(0, 0, W, 40, id(c_blue));
+          it.print(10, 9, id(f_title), id(c_paper), "STATUS");
+          it.print(10, 52, id(f_label), id(c_soft), "ROOM");
+          it.print(10, 70, id(f_value), id(c_ink), "${room}");
+          it.print(10, 104, id(f_label), id(c_soft), "MOTION");
+          if (id(motion).state) {
+            it.filled_rectangle(10, 124, W - 20, 64, id(c_blue));
+            it.print(W / 2, 156, id(f_value), id(c_paper), TextAlign::CENTER, "DETECTED");
+          } else {
+            it.filled_rectangle(10, 124, W - 20, 64, id(c_sky));
+            it.print(W / 2, 156, id(f_value), id(c_blue), TextAlign::CENTER, "CLEAR");
+          }
+          it.print(10, 202, id(f_label), id(c_soft), "HOME ASSISTANT");
+          it.print(10, 220, id(f_value), id(c_ink), id(online).state ? "Connected" : "Offline");
+          it.print(10, 254, id(f_label), id(c_soft), "WIFI");
+          if (id(rssi).has_state()) {
+            it.printf(10, 272, id(f_value), id(c_ink), "%.0f dBm", id(rssi).state);
+          } else {
+            it.print(10, 272, id(f_value), id(c_ink), "...");
+          }
+          for (int i = 0; i < 4; i++) {
+            if (i == id(page_index)) it.filled_circle(W / 2 - 30 + i * 20, 308, 5, id(c_blue));
+            else it.circle(W / 2 - 30 + i * 20, 308, 5, id(c_blue));
+          }
+      - id: page_loop
+        lambda: |-
+          const int W = it.get_width();
+          it.fill(id(c_paper));
+          it.filled_rectangle(0, 0, W, 40, id(c_blue));
+          it.print(10, 9, id(f_title), id(c_paper), "LOOP");
+          it.print(10, 52, id(f_label), id(c_soft), "DEVICE ID");
+          it.print(10, 70, id(f_label), id(c_ink), App.get_name().c_str());
+          it.print(10, 94, id(f_label), id(c_soft), "MAC");
+          it.print(10, 112, id(f_label), id(c_ink), id(mac).state.c_str());
+          it.print(10, 136, id(f_label), id(c_soft), "IP");
+          it.print(10, 154, id(f_label), id(c_ink), id(ip).state.c_str());
+          it.print(10, 182, id(f_label), id(c_soft), "OTHER DEVICES IN LOOP");
+          it.filled_rectangle(10, 202, W - 20, 82, id(c_sky));
+          if (id(loop_total).has_state() && !std::isnan(id(loop_total).state)) {
+            int others = (int) id(loop_total).state - 1;
+            if (others < 0) others = 0;
+            it.printf(W / 2, 243, id(f_big), id(c_blue), TextAlign::CENTER, "%d", others);
+          } else {
+            it.print(W / 2, 243, id(f_value), id(c_blue), TextAlign::CENTER, "waiting");
+          }
+          for (int i = 0; i < 4; i++) {
+            if (i == id(page_index)) it.filled_circle(W / 2 - 30 + i * 20, 308, 5, id(c_blue));
+            else it.circle(W / 2 - 30 + i * 20, 308, 5, id(c_blue));
+          }
+      - id: page_vision
+        lambda: |-
+          const int W = it.get_width();
+          it.fill(id(c_paper));
+          it.filled_rectangle(0, 0, W, 40, id(c_blue));
+          it.print(10, 9, id(f_title), id(c_paper), "VISION");
+          it.print(10, 52, id(f_label), id(c_soft), "CAMERA");
+          it.print(10, 70, id(f_value), id(c_ink), "${camera}");
+          it.print(10, 104, id(f_label), id(c_soft), "PEOPLE");
+          if (id(cam_person).has_state() && !std::isnan(id(cam_person).state))
+            it.printf(10, 122, id(f_big), id(c_blue), "%.0f", id(cam_person).state);
+          else
+            it.print(10, 122, id(f_value), id(c_soft), "no feed");
+          it.print(10, 186, id(f_label), id(c_soft), "ALL OBJECTS");
+          if (id(cam_all).has_state() && !std::isnan(id(cam_all).state))
+            it.printf(10, 204, id(f_value), id(c_ink), "%.0f", id(cam_all).state);
+          else
+            it.print(10, 204, id(f_value), id(c_soft), "no feed");
+          it.print(10, 238, id(f_label), id(c_soft), "LAST OBJECT");
+          it.print(10, 256, id(f_value), id(c_ink), id(cam_last).state.empty() ? "none" : id(cam_last).state.c_str());
+          for (int i = 0; i < 4; i++) {
+            if (i == id(page_index)) it.filled_circle(W / 2 - 30 + i * 20, 308, 5, id(c_blue));
+            else it.circle(W / 2 - 30 + i * 20, 308, 5, id(c_blue));
+          }
+      - id: page_system
+        lambda: |-
+          const int W = it.get_width();
+          it.fill(id(c_paper));
+          it.filled_rectangle(0, 0, W, 40, id(c_blue));
+          it.print(10, 9, id(f_title), id(c_paper), "SYSTEM");
+          it.print(10, 52, id(f_label), id(c_soft), "FIRMWARE");
+          it.print(10, 70, id(f_label), id(c_ink), "${fw_version}");
+          it.print(10, 94, id(f_label), id(c_soft), "NETWORK");
+          it.print(10, 112, id(f_label), id(c_ink), id(ssid).state.c_str());
+          it.print(10, 136, id(f_label), id(c_soft), "UPTIME");
+          if (id(up).has_state()) {
+            int s = (int) id(up).state;
+            it.printf(10, 154, id(f_value), id(c_ink), "%dd %02dh %02dm", s / 86400, (s % 86400) / 3600, (s % 3600) / 60);
+          }
+          it.print(10, 188, id(f_label), id(c_soft), "BLUETOOTH PRESENCE");
+          it.print(10, 206, id(f_value), id(c_blue), "Scanning");
+          it.print(10, 240, id(f_label), id(c_soft), "BUTTON");
+          it.print(10, 258, id(f_label), id(c_ink), "Tap next page");
+          it.print(10, 276, id(f_label), id(c_ink), "Hold screen on or off");
+          for (int i = 0; i < 4; i++) {
+            if (i == id(page_index)) it.filled_circle(W / 2 - 30 + i * 20, 308, 5, id(c_blue));
+            else it.circle(W / 2 - 30 + i * 20, 308, 5, id(c_blue));
+          }

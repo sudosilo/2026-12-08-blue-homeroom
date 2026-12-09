@@ -1,0 +1,6 @@
+substitutions:
+  room: "Unassigned"
+  camera: "room_one"
+
+packages:
+  homeroom: github://sudosilo/2026-12-08-blue-homeroom/2026-12-08-blue-homeroom-roombox-v1.yaml@main
